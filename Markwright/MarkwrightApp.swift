@@ -44,7 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forEventClass: AEEventClass(kCoreEventClass),
             andEventID: AEEventID(kAEOpenDocuments)
         )
-        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+        // Every document opens as a tab: with tabbing "always", AppKit puts a new window into the
+        // front window's tab group as it is shown, at the group's size, instead of showing it on
+        // its own first (System Settings' default only tabs in full screen).
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false, "AppleWindowTabbingMode": "always"])
         HelpBook.refreshInstalledCopy()
         NSWindow.allowsAutomaticWindowTabbing = true
     }

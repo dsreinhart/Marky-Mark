@@ -282,23 +282,31 @@ final class DocumentStore {
 
     func register(window: NSWindow, for document: Document) {
         window.tabbingMode = .preferred
-        window.tabbingIdentifier = "com.gethappyllc.Marky-Mark.document"
         window.isRestorable = false
         let isNew = windows[document.id] !== window
         windows[document.id] = window
-        if isNew {
-            // Join the existing documents' tab group instead of opening a separate window.
-            let others = windows.values.filter { $0 !== window && $0.isVisible }
-            if let host = others.first(where: { $0.isKeyWindow }) ?? others.first,
-               window.tabGroup == nil || window.tabGroup !== host.tabGroup {
-                host.addTabbedWindow(window, ordered: .above)
-            }
-        }
+        if isNew { joinTabGroup(window) }
         if interceptors[document.id] == nil {
             let interceptor = WindowCloseInterceptor(documentID: document.id, original: window.delegate)
             window.delegate = interceptor
             interceptors[document.id] = interceptor
         }
+    }
+
+    /// A fallback for a document window that came up on its own. AppKit normally tabs new
+    /// windows into the front window's group as they are shown (the app sets
+    /// AppleWindowTabbingMode to always, and SwiftUI gives all windows of the group one tabbing
+    /// identifier), at that group's size. The host must be a group's selected tab: a tab behind
+    /// it keeps an old frame, and adding to it resized the whole group to that frame.
+    private func joinTabGroup(_ window: NSWindow) {
+        guard (window.tabbedWindows?.count ?? 1) <= 1 else { return }
+        let hosts = windows.values.filter { host in
+            host !== window && host.isVisible && (host.tabGroup?.selectedWindow ?? host) === host
+        }
+        let front = [NSApp.mainWindow, NSApp.keyWindow].compactMap { $0 }
+        guard let host = front.first(where: { candidate in hosts.contains { $0 === candidate } }) ?? hosts.first
+        else { return }
+        host.addTabbedWindow(window, ordered: .above)
     }
 
     var hasVisibleWindow: Bool {
