@@ -24,7 +24,9 @@ final class Document: Identifiable {
     private(set) var lastSavedText: String
     /// What the document contained when it was opened this session ("Revert to Last Opened").
     private(set) var openedText: String
-    private(set) var fileURL: URL?
+    private(set) var fileURL: URL? {
+        didSet { if isWatching, fileURL != oldValue { registerPresenter() } }
+    }
     private(set) var bookmarkData: Data?
     private(set) var hasUnsavedChanges = false
     private(set) var versions: [DocumentVersion] = []
@@ -43,6 +45,9 @@ final class Document: Identifiable {
     @ObservationIgnored var onFileChange: (() -> Void)? = nil
     /// Both this copy and the file on disk changed. Called with the other text, already kept in history.
     @ObservationIgnored var onExternalConflict: ((Document, String) -> Void)? = nil
+    /// The other text waiting for the person's choice. It stays until they choose, so a sheet that
+    /// wasn't on screen when it arrived asks when it next is.
+    private(set) var conflictText: String? = nil
     /// The other text already kept and reported, so one conflict is raised once.
     @ObservationIgnored private var reportedOtherText: String? = nil
     /// The file's date when last read or written, to make the periodic check cheap.
@@ -195,19 +200,21 @@ final class Document: Identifiable {
             snapshotBeforeOverwrite()
             // Never overwrite what another device or app wrote without keeping it first.
             var overwritten: String? = nil
-            if let onDisk = try? TextFileIO.read(url).text, onDisk != lastSavedText, onDisk != text {
+            if let onDisk = try? TextFileIO.read(url, presenter: presenter).text, onDisk != lastSavedText, onDisk != text {
                 snapshot(onDisk)
                 if onDisk != reportedOtherText { overwritten = onDisk }
             }
-            try TextFileIO.write(fileFormat.encode(text), to: url)
+            try TextFileIO.write(fileFormat.encode(text), to: url, presenter: presenter)
             lastSavedText = text
             fileURL = url
             hasUnsavedChanges = false
             reportedOtherText = nil
+            lastSaveDate = now()
+            if unsentSince == nil { unsentSince = lastSaveDate }
             lastSeenFileDate = Self.fileDate(of: url)
             Diagnostics.log("sync: saved \(url.lastPathComponent)")
             if LibraryModel.shared.contains(url) { LibraryModel.shared.scheduleRefresh() }
-            if let overwritten { onExternalConflict?(self, overwritten) }
+            if let overwritten { report(overwritten) }
             return true
         } catch {
             print("Save failed: \(error.localizedDescription)")
@@ -245,27 +252,121 @@ final class Document: Identifiable {
         try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
+    /// The iCloud calls; tests replace them.
+    @ObservationIgnored var cloud = CloudAccess.live
+    @ObservationIgnored var now: () -> Date = { Date() }
+    @ObservationIgnored private var presenter: CloudPresenter? = nil
+    @ObservationIgnored private var isWatching = false
+    /// Conflict copies whose text has been kept here, waiting for the person's choice.
+    @ObservationIgnored private var openConflicts: [CloudConflict] = []
+    /// The first save iCloud hasn't confirmed yet, and the latest one.
+    @ObservationIgnored private var unsentSince: Date? = nil
+    @ObservationIgnored private var lastSaveDate: Date = .distantPast
+    @ObservationIgnored private var loggedUploadState: CloudFileState? = nil
+    /// The last save is only on this device, well after it should have reached iCloud.
+    private(set) var isUploadLate = false
+
+    /// iCloud takes a moment to notice a save; until then it still calls the file uploaded.
+    static let uploadGrace: TimeInterval = 3
+    static let uploadLateAfter: TimeInterval = 30
+
+    /// Has the system pass on changes to the file, for as long as the document is open in front.
+    func startWatching() {
+        isWatching = true
+        registerPresenter()
+    }
+
+    /// Apps must not stay registered in the background.
+    func stopWatching() {
+        isWatching = false
+        presenter?.stop()
+        presenter = nil
+    }
+
+    private func registerPresenter() {
+        presenter?.stop()
+        presenter = nil
+        guard isWatching, let fileURL else { return }
+        var url = fileURL
+        var stale = false
+        if let bookmarkData, let resolved = try? FileBookmark.resolve(bookmarkData, isStale: &stale) { url = resolved }
+        presenter = CloudPresenter(url: url) { [weak self] in
+            Task { @MainActor [weak self] in self?.checkForExternalChange() }
+        }
+    }
+
     /// When this device last asked iCloud for a newer version, so a slow download isn't asked for
     /// again every few seconds.
     @ObservationIgnored private var lastDownloadRequest: Date? = nil
 
     /// Asks iCloud for the newest version of a file it says is out of date here. The system
     /// updates files on its own schedule, which on an iPhone or iPad can be minutes; asking makes
-    /// it fetch now, and the next check sees the new date. Nothing happens outside iCloud.
-    private func requestNewerVersionIfAny(_ url: URL) {
-        var fresh = url
-        fresh.removeAllCachedResourceValues()
-        guard let values = try? fresh.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
-              values.isUbiquitousItem == true,
-              let status = values.ubiquitousItemDownloadingStatus, status != .current else { return }
+    /// it fetch now, and the next check sees the new date.
+    private func requestNewerVersion(_ url: URL) {
         if let last = lastDownloadRequest, Date().timeIntervalSince(last) < 30 { return }
         lastDownloadRequest = Date()
         do {
-            try FileManager.default.startDownloadingUbiquitousItem(at: fresh)
-            Diagnostics.log("sync: asked iCloud for newer \(fresh.lastPathComponent) (status \(status.rawValue))")
+            try cloud.requestDownload(url)
+            Diagnostics.log("sync: asked iCloud for newer \(url.lastPathComponent)")
         } catch {
-            Diagnostics.log("sync: download request for \(fresh.lastPathComponent) failed: \(error.localizedDescription)")
+            Diagnostics.log("sync: download request for \(url.lastPathComponent) failed: \(error.localizedDescription)")
         }
+    }
+
+    /// Follows a save until iCloud has it, and notes when it is taking too long.
+    private func followUpload(_ url: URL, _ state: CloudFileState) {
+        if unsentSince == nil, !state.isUploaded { unsentSince = now() }
+        guard let since = unsentSince else { return }
+        let waited = now().timeIntervalSince(since)
+        if state.isUploaded {
+            guard now().timeIntervalSince(lastSaveDate) >= Self.uploadGrace else { return }
+            Diagnostics.log("sync: uploaded \(url.lastPathComponent), seen \(Int(waited)) s after the first unsent save")
+            unsentSince = nil
+            loggedUploadState = nil
+            if isUploadLate { isUploadLate = false }
+        } else if waited >= Self.uploadLateAfter {
+            if !isUploadLate { isUploadLate = true }
+            if loggedUploadState != state {
+                loggedUploadState = state
+                Diagnostics.log("sync: \(url.lastPathComponent) not uploaded after \(Int(waited)) s (uploading \(state.isUploading), current \(state.isCurrent), conflicts \(state.hasConflicts), error \(state.uploadError ?? "none"))")
+            }
+        }
+    }
+
+    /// iCloud kept two versions: keep the other text in history and ask which to use.
+    private func checkForConflictCopies(_ url: URL) -> ExternalChange {
+        guard openConflicts.isEmpty else { return .none }
+        guard let conflicts = cloud.conflicts(url) else {
+            Diagnostics.log("sync: conflict copies of \(url.lastPathComponent) can't be read yet")
+            return .none
+        }
+        guard !conflicts.isEmpty else { return .none }
+        for conflict in conflicts.reversed() { snapshot(conflict.text) }
+        guard let other = conflicts.first(where: { $0.text != text }) else {
+            conflicts.forEach { $0.resolve() }
+            Diagnostics.log("sync: conflict in \(url.lastPathComponent) settled, both the same")
+            return .none
+        }
+        openConflicts = conflicts
+        reportedOtherText = other.text
+        Diagnostics.log("sync: iCloud kept \(conflicts.count) other version(s) of \(url.lastPathComponent)")
+        report(other.text)
+        return .conflict
+    }
+
+    private func report(_ other: String) {
+        conflictText = other
+        onExternalConflict?(self, other)
+    }
+
+    private func settleConflicts() {
+        conflictText = nil
+        guard !openConflicts.isEmpty, let fileURL else { return }
+        let accessing = fileURL.startAccessingSecurityScopedResource()
+        defer { if accessing { fileURL.stopAccessingSecurityScopedResource() } }
+        openConflicts.forEach { $0.resolve() }
+        openConflicts = []
+        Diagnostics.log("sync: conflict in \(fileURL.lastPathComponent) settled")
     }
 
     /// Looks for changes made to the file by another device or app, such as the iPad through iCloud Drive.
@@ -281,10 +382,21 @@ final class Document: Identifiable {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
 
-        requestNewerVersionIfAny(url)
+        let state = cloud.state(url)
+        if let state {
+            if !state.isCurrent { requestNewerVersion(url) }
+            followUpload(url, state)
+        }
+        let change = readChange(url)
+        if change != .conflict, state?.hasConflicts == true, checkForConflictCopies(url) == .conflict { return .conflict }
+        return change
+    }
+
+    /// Compares the file on this device with what was last read or written.
+    private func readChange(_ url: URL) -> ExternalChange {
         let date = Self.fileDate(of: url)
         guard date != lastSeenFileDate else { return .none }
-        guard let (onDisk, format) = try? TextFileIO.read(url) else { return .none }
+        guard let (onDisk, format) = try? TextFileIO.read(url, presenter: presenter) else { return .none }
         lastSeenFileDate = date
         if onDisk == lastSavedText || onDisk == reportedOtherText { return .none }
         let modified = date.map { ISO8601DateFormatter().string(from: $0) } ?? "unknown"
@@ -297,7 +409,7 @@ final class Document: Identifiable {
         if hasUnsavedChanges {
             snapshot(onDisk)
             reportedOtherText = onDisk
-            onExternalConflict?(self, onDisk)
+            report(onDisk)
             Diagnostics.log("sync: conflict in \(url.lastPathComponent), file modified \(modified)")
             return .conflict
         }
@@ -315,6 +427,13 @@ final class Document: Identifiable {
         text = other
         textDidChange()
         autosaveNow()
+        settleConflicts()
+    }
+
+    /// Resolves a conflict in favour of this copy. The other text is already in version history.
+    func keepThisVersion() {
+        autosaveNow()
+        settleConflicts()
     }
 
     // MARK: - Untitled drafts

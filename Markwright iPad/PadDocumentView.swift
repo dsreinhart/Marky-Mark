@@ -56,8 +56,6 @@ struct PadDocumentView: View {
     @State private var wrongFolder: String? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
-    /// The other text when this file changed elsewhere while being edited here.
-    @State private var conflictText: String? = nil
     /// A `[[wiki link]]` to a sheet that doesn't exist yet.
     @State private var missingLink: String? = nil
     /// The formatting toolbar as the editors' keyboard accessory, at a compact width.
@@ -232,7 +230,6 @@ struct PadDocumentView: View {
         }
         .onAppear {
             if keyboardBar == nil { keyboardBar = PadKeyboardBar(toolbar: formattingToolbar(inKeyboard: true)) }
-            document.onExternalConflict = { _, other in conflictText = other }
             controller.openWikiLink = { target in openWikiLink(target) }
             controller.pasteImage = { data, type in insertImage(data: data, name: "pasted", type: type) }
         }
@@ -256,14 +253,12 @@ struct PadDocumentView: View {
 
     private func withAlerts(_ content: some View) -> some View {
         content
-        .alert("Changed on Another Device", isPresented: Binding(get: { conflictText != nil }, set: { if !$0 { conflictText = nil } })) {
+        .alert("Changed on Another Device", isPresented: Binding(get: { document.conflictText != nil }, set: { _ in })) {
             Button("Keep This Version") {
-                conflictText = nil
-                document.autosaveNow()
+                document.keepThisVersion()
             }
             Button("Use Other Version") {
-                if let other = conflictText { document.useOtherVersion(other) }
-                conflictText = nil
+                if let other = document.conflictText { document.useOtherVersion(other) }
             }
         } message: {
             Text("Another device or app saved a different version of \u{201C}\(title)\u{201D} while you were editing it. The version you don\u{2019}t choose stays in More \u{203A} Revert To.")
@@ -526,6 +521,7 @@ struct PadDocumentView: View {
                 Text("Focus: \(focusMode.label)").foregroundStyle(.tertiary)
             }
             Spacer()
+            if document.isUploadLate { UploadLateLabel() }
             if let goal {
                 let current = goal.current(from: stats)
                 ProgressView(value: goal.fraction(current: current))

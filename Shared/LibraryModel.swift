@@ -70,6 +70,10 @@ final class LibraryModel {
     @ObservationIgnored private var monitors: [DispatchSourceFileSystemObject] = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
+    #if os(iOS)
+    /// Keeps iOS fetching changes other devices make in the library while the app is in front.
+    @ObservationIgnored private var presenter: CloudPresenter?
+    #endif
     private static let bookmarkKey = "libraryFolderBookmark"
     nonisolated private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "txt"]
 
@@ -95,7 +99,31 @@ final class LibraryModel {
                                                                     object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleRefresh() }
         }
+        #if os(iOS)
+        presentFolder()
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.presenter?.stop()
+                self?.presenter = nil
+            }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.presentFolder() }
+        }
+        #endif
     }
+
+    #if os(iOS)
+    private func presentFolder() {
+        presenter?.stop()
+        presenter = folderURL.map { url in
+            CloudPresenter(url: url) { [weak self] in
+                Task { @MainActor [weak self] in self?.scheduleRefresh() }
+            }
+        }
+    }
+    #endif
 
     var allKeywords: [String] {
         guard let root else { return [] }
@@ -132,6 +160,9 @@ final class LibraryModel {
         _ = url.startAccessingSecurityScopedResource()
         folderURL = url
         selectedKeyword = nil
+        #if os(iOS)
+        presentFolder()
+        #endif
         refresh()
     }
 

@@ -34,6 +34,14 @@ final class PadDocuments {
             recentBookmarks[key] = stale ? (FileBookmark.make(url) ?? data) : data
             recents.append(url)
         }
+        // iOS requires apps to stop presenting files while in the background.
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { PadDocuments.shared.open.values.forEach { $0.stopWatching() } }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { PadDocuments.shared.open.values.forEach { $0.startWatching() } }
+        }
     }
 
     var documents: [Document] { Array(open.values) }
@@ -60,6 +68,7 @@ final class PadDocuments {
         if let existing = document(at: url) { return existing }
         let document = Document.opened(url: url, content: content, format: format)
         open[Document.stablePath(url)] = document
+        document.startWatching()
         return document
     }
 
@@ -169,6 +178,7 @@ final class PadDocuments {
     func filesDeleted(_ url: URL) {
         let gone = Document.stablePath(url)
         for path in open.keys where path == gone || path.hasPrefix(gone + "/") {
+            open[path]?.stopWatching()
             open[path] = nil
         }
         NotificationCenter.default.post(name: .padFileDeleted, object: nil, userInfo: ["url": url])

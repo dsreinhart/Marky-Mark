@@ -242,7 +242,7 @@ If a file can no longer be written (for example its folder was removed), Markwri
 
 ### Changes from other devices
 
-If a file you have open changes somewhere else, for example on your iPad through iCloud Drive, Markwright shows the new text within a few seconds, as long as you haven't edited it here. The text it replaces stays in **File > Revert To**.
+If a file you have open changes somewhere else, for example on your iPad through iCloud Drive, Markwright shows the new text within a few seconds, as long as you haven't edited it here. The text it replaces stays in **File > Revert To**. If both changed, Markwright asks which version to keep. **Not in iCloud yet** in the status bar means your last edits are saved here but haven't reached your other devices.
 
 If you were editing it too, Markwright asks which version to keep. The version you don't choose also stays in **File > Revert To**, so neither is lost.
 

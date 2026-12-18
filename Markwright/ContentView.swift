@@ -354,6 +354,7 @@ struct ContentView: View {
                 Text("· Typewriter").foregroundStyle(.tertiary)
             }
             Spacer()
+            if document.isUploadLate { UploadLateLabel() }
             if let goal {
                 let current = goal.current(from: stats)
                 ProgressView(value: goal.fraction(current: current))

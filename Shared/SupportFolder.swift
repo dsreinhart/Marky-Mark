@@ -48,13 +48,14 @@ nonisolated enum FileBookmark {
 }
 
 /// Reads and writes text files. On the iPad they go through a file coordinator, so iCloud Drive
-/// downloads a file that isn't on the device yet and never sees a half-written one.
+/// downloads a file that isn't on the device yet and never sees a half-written one. The presenter
+/// is the document's own registration, so its reads and writes aren't reported back to it.
 nonisolated enum TextFileIO {
-    static func read(_ url: URL) throws -> (text: String, format: TextFileFormat) {
+    static func read(_ url: URL, presenter: NSFilePresenter? = nil) throws -> (text: String, format: TextFileFormat) {
         #if os(iOS)
         var result: Result<(text: String, format: TextFileFormat), Error> = .failure(CocoaError(.fileReadUnknown))
         var coordinationError: NSError?
-        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+        NSFileCoordinator(filePresenter: presenter).coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
             result = Result { try TextFileFormat.read(from: readURL) }
         }
         if let coordinationError { throw coordinationError }
@@ -64,11 +65,11 @@ nonisolated enum TextFileIO {
         #endif
     }
 
-    static func write(_ data: Data, to url: URL) throws {
+    static func write(_ data: Data, to url: URL, presenter: NSFilePresenter? = nil) throws {
         #if os(iOS)
         var result: Result<Void, Error> = .failure(CocoaError(.fileWriteUnknown))
         var coordinationError: NSError?
-        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { writeURL in
+        NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { writeURL in
             result = Result { try data.write(to: writeURL, options: .atomic) }
         }
         if let coordinationError { throw coordinationError }

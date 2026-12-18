@@ -95,6 +95,7 @@ final class DocumentStore {
             // Reported from inside a save, so it waits for that to finish.
             DispatchQueue.main.async { self?.askAboutConflict(document, other: other) }
         }
+        document.startWatching()
         if let url = document.fileURL { noteRecent(url) }
         saveSession()
     }
@@ -110,7 +111,7 @@ final class DocumentStore {
         if alert.runModal() == .alertSecondButtonReturn {
             document.useOtherVersion(other)
         } else {
-            document.autosaveNow()
+            document.keepThisVersion()
         }
     }
 
@@ -367,6 +368,7 @@ final class DocumentStore {
         if let document = document(id: documentID), !document.isUntitled {
             document.autosaveNow()
         }
+        document(id: documentID)?.stopWatching()
         documents.removeAll { $0.id == documentID }
         saveSession()
     }
