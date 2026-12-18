@@ -518,7 +518,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.gethappyllc.Marky-Mark";
 				PRODUCT_NAME = "Markwright iPad";
 				SDKROOT = iphoneos;
@@ -561,7 +561,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.gethappyllc.Marky-Mark";
 				PRODUCT_NAME = "Markwright iPad";
 				SDKROOT = iphoneos;
