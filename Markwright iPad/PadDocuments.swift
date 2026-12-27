@@ -172,6 +172,24 @@ final class PadDocuments {
             }
         }
         NotificationCenter.default.post(name: .padFileMoved, object: nil, userInfo: ["old": old, "new": new])
+        // Moving between groups keeps the name; only a rename gives the picture folder a new one.
+        if old.lastPathComponent != new.lastPathComponent { bringPictures(to: new) }
+    }
+
+    /// A sheet renamed here takes its pictures into "<New name>-images".
+    private func bringPictures(to url: URL) {
+        if let document = document(at: url) {
+            PadImageStore.bringPictures(along: document)
+            return
+        }
+        Task {
+            // Renamed in the library without being open. A group, which can't be read as text, has
+            // nothing to do here: its sheets keep their names.
+            let text = try? await Task.detached(priority: .userInitiated) { try TextFileIO.read(url).text }.value
+            guard let text, PadImageStore.linksToOtherFolders(text, documentURL: url),
+                  let document = try? await document(for: url) else { return }
+            PadImageStore.bringPictures(along: document)
+        }
     }
 
     /// A file or folder was deleted: its open documents stop being tracked.

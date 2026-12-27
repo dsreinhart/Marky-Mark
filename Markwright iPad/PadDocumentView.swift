@@ -238,11 +238,6 @@ struct PadDocumentView: View {
             guard let url else { return }
             // Images beside the document need its folder's saved grant after a relaunch.
             PadFolderAccess.begin(url.deletingLastPathComponent())
-            // After a rename (here or in Files), bring its pictures into "<New name>-images".
-            if let moved = PadImageStore.adoptPictures(text: document.text, documentURL: url) {
-                document.text = moved
-                document.textDidChange()
-            }
         }
         .environment(\.openURL, OpenURLAction { url in
             guard let target = WikiLink.target(from: url) else { return .systemAction }

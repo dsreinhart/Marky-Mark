@@ -1144,6 +1144,29 @@ extension FileHandling {
             #expect(!folder.exists("Work/Trip-images/b.jpg"), "only the moved sheet's own pictures are copied")
         }
 
+        @Test func movingARenamedSheetTakesItsOldPictureFolderAlong() async throws {
+            let folder = TempFolder()
+            folder.write("![a](Trip-images/a-20261124-101500.jpg)", to: "Journey.md")
+            folder.write("jpg", to: "Trip-images/a-20261124-101500.jpg")
+            folder.write("x", to: "Work/Other.md")
+            await open(folder)
+            try library.move(folder.url.appending(path: "Journey.md"), into: folder.url.appending(path: "Work"))
+            #expect(folder.exists("Work/Trip-images/a-20261124-101500.jpg") && !folder.exists("Trip-images"))
+        }
+
+        @Test func anOldPictureFolderHoldingOtherFilesIsCopiedNotMoved() async throws {
+            let folder = TempFolder()
+            folder.write("![a](Trip-images/a-20261124-101500.jpg)", to: "Journey.md")
+            folder.write("jpg", to: "Trip-images/a-20261124-101500.jpg")
+            folder.write("a sheet", to: "Trip-images/Notes.md")
+            folder.write("already", to: "Work/Trip-images/b-20261124-101500.jpg")
+            await open(folder)
+            try library.move(folder.url.appending(path: "Journey.md"), into: folder.url.appending(path: "Work"))
+            #expect(folder.exists("Trip-images/Notes.md") && folder.exists("Trip-images/a-20261124-101500.jpg"))
+            #expect(folder.exists("Work/Trip-images/a-20261124-101500.jpg"))
+            #expect(folder.read("Work/Trip-images/b-20261124-101500.jpg") == "already")
+        }
+
         @Test func movingAGroupBackToTheTopKeepsItsOpenGroups() async throws {
             let folder = TempFolder()
             folder.write("x", to: "Work/Projects/Plan.md")

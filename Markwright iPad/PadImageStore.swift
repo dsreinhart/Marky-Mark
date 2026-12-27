@@ -29,17 +29,43 @@ enum PadImageStore {
 
     // MARK: Keeping pictures with a renamed document
 
-    /// When the document links into picture folders named for something else (it was renamed, here
-    /// or in Files), moves those pictures into "<Document>-images" and returns the text with its
-    /// links updated. Returns nil when there is nothing to do or it isn't safe: a folder that
-    /// another document beside it also links to, or one we can't check, is left alone.
+    /// Brings a sheet's pictures into "<New name>-images" and saves its new links. Only for a sheet
+    /// just renamed on this device, never for one that is merely open: the text here can be older than
+    /// the one another device is writing, and pictures and text arrive separately, so doing this on
+    /// opening could save an old text over a newer one.
+    static func bringPictures(along document: Document) {
+        guard let url = document.fileURL else { return }
+        guard document.checkForExternalChange() != .conflict, document.conflictText == nil else {
+            Diagnostics.log("pictures of \(url.lastPathComponent) left in place: two versions of its text")
+            return
+        }
+        if let state = document.cloud.state(url), !state.isCurrent || state.hasConflicts {
+            Diagnostics.log("pictures of \(url.lastPathComponent) left in place: iCloud has a newer text")
+            return
+        }
+        guard let moved = adoptPictures(text: document.text, documentURL: url) else { return }
+        document.text = moved
+        document.textDidChange()
+        document.autosaveNow()
+    }
+
+    /// Whether the text links into picture folders named for something other than the document.
+    static func linksToOtherFolders(_ text: String, documentURL: URL) -> Bool {
+        let own = ImageFolderLinks.folderName(forDocumentNamed: documentURL.deletingPathExtension().lastPathComponent)
+        return ImageFolderLinks.linkedFolders(in: text).contains { $0 != own }
+    }
+
+    /// When the document links into picture folders named for something else (it was renamed),
+    /// moves those pictures into "<Document>-images" and returns the text with its links updated.
+    /// Returns nil when there is nothing to do or it isn't safe: a folder that another document
+    /// beside it also links to, one we can't check, or one with pictures still in iCloud, is left alone.
     static func adoptPictures(text: String, documentURL: URL) -> String? {
         let own = ImageFolderLinks.folderName(forDocumentNamed: documentURL.deletingPathExtension().lastPathComponent)
         let foreign = ImageFolderLinks.linkedFolders(in: text).filter { $0 != own }
         guard !foreign.isEmpty else { return nil }
         let base = documentURL.deletingLastPathComponent()
         // The app's own folder needs no grant; elsewhere, without one the listing below fails and nothing moves.
-        PadFolderAccess.begin(base)
+        FolderAccess.begin(base)
         let fm = FileManager.default
         let target = base.appending(path: own, directoryHint: .isDirectory)
         var moves: [String: String] = [:]
@@ -56,19 +82,25 @@ enum PadImageStore {
             }
             if let other = otherDocumentLinking(to: folderName, besides: documentURL) {
                 // Also reached when the folder can't be listed (no access): nothing is moved.
-                PadDiagnostics.log("pictures in \(folderName) left in place: \(other) links to them too")
+                Diagnostics.log("pictures in \(folderName) left in place: \(other) links to them too")
                 continue
             }
             guard let files = try? fm.contentsOfDirectory(atPath: source.path) else { continue }
             // Only folders the iPad made: every picture has its dated name ("photo-20261120-084924.jpg").
             guard files.filter({ !$0.hasPrefix(".") }).allSatisfy(ImageFolderLinks.isSavedPictureName) else {
-                PadDiagnostics.log("pictures in \(folderName) left in place: it holds files Markwright didn't name")
+                Diagnostics.log("pictures in \(folderName) left in place: it holds files Markwright didn't name")
+                continue
+            }
+            // A picture not on this device yet can show as ".photo.jpg.icloud". It can't be moved, and
+            // its folder must not be mistaken for an empty one.
+            guard !files.contains(where: { LibraryModel.iCloudPlaceholderTarget(source.appending(path: $0)) != nil }) else {
+                Diagnostics.log("pictures in \(folderName) left in place: some aren't downloaded yet")
                 continue
             }
             do {
                 try fm.createDirectory(at: target, withIntermediateDirectories: true)
             } catch {
-                PadDiagnostics.log("couldn't create \(own): \(error)")
+                Diagnostics.log("couldn't create \(own): \(error)")
                 return moves.isEmpty ? nil : ImageFolderLinks.rewrite(text, moves: moves)
             }
             for file in files where !file.hasPrefix(".") {
@@ -77,13 +109,14 @@ enum PadImageStore {
                     moves[folderName + "/" + file] = own + "/" + name
                 }
             }
-            if ((try? fm.contentsOfDirectory(atPath: source.path)) ?? ["?"]).allSatisfy({ $0.hasPrefix(".") }) {
+            // Finder's own file is the only thing that may go with the folder.
+            if ((try? fm.contentsOfDirectory(atPath: source.path)) ?? ["?"]).allSatisfy({ $0 == ".DS_Store" }) {
                 var error: NSError?
                 NSFileCoordinator().coordinate(writingItemAt: source, options: .forDeleting, error: &error) { url in
                     try? fm.removeItem(at: url)
                 }
             }
-            PadDiagnostics.log("moved \(moves.count) picture(s) from \(folderName) to \(own)")
+            Diagnostics.log("moved \(moves.count) picture(s) from \(folderName) to \(own)")
         }
         guard !moves.isEmpty else { return nil }
         return ImageFolderLinks.rewrite(text, moves: moves)
@@ -123,7 +156,7 @@ enum PadImageStore {
                 coordinator.item(at: from, didMoveTo: to)
                 moved = true
             } catch {
-                PadDiagnostics.log("couldn't move \(from.lastPathComponent): \(error)")
+                Diagnostics.log("couldn't move \(from.lastPathComponent): \(error)")
             }
         }
         return moved && error == nil

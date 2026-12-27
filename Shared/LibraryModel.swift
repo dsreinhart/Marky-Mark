@@ -431,7 +431,7 @@ final class LibraryModel {
     }
 
     /// Moves a sheet or group into `folder` (the library folder or a group in it), taking along
-    /// the sheet's "<Name>-images" picture folder, its versions, goal, expanded state and open tabs
+    /// the picture folders beside the sheet that it links into, its versions, goal, expanded state and open tabs
     /// (`onMoved` is called for each moved item so the app can retarget open documents).
     /// Returns the new URL, nil when nothing needed to move (already there).
     @discardableResult
@@ -449,18 +449,24 @@ final class LibraryModel {
         let target = folder.appending(path: name, directoryHint: isGroup ? .isDirectory : .notDirectory)
         guard !fm.fileExists(atPath: target.path) else { throw MoveError.nameTaken(name, folder: folderName) }
 
-        // The sheet's own picture folder, when its text links into it.
-        var pictures: (folder: URL, shared: Bool)? = nil
+        // The picture folders beside the sheet that its text links into: its own, and one still
+        // named for what the sheet was called before a rename.
+        var pictures: [(folder: URL, shared: Bool)] = []
         if !isGroup {
+            let base = source.deletingLastPathComponent()
             let own = ImageFolderLinks.folderName(forDocumentNamed: source.deletingPathExtension().lastPathComponent)
-            let ownURL = source.deletingLastPathComponent().appending(path: own, directoryHint: .isDirectory)
             let text = (try? TextFileFormat.read(from: source).text) ?? ""
-            var dir: ObjCBool = false
-            if ImageFolderLinks.references(text, folder: own), fm.fileExists(atPath: ownURL.path, isDirectory: &dir), dir.boolValue {
-                if fm.fileExists(atPath: folder.appending(path: own).path) {
-                    throw MoveError.nameTaken(own, folder: folderName)
-                }
-                pictures = (ownURL, Self.otherSheet(in: source.deletingLastPathComponent(), besides: source, linksTo: own))
+            for linked in ImageFolderLinks.linkedFolders(in: text) {
+                let linkedURL = base.appending(path: linked, directoryHint: .isDirectory)
+                var dir: ObjCBool = false
+                guard fm.fileExists(atPath: linkedURL.path, isDirectory: &dir), dir.boolValue else { continue }
+                let taken = fm.fileExists(atPath: folder.appending(path: linked).path)
+                if taken, linked == own { throw MoveError.nameTaken(own, folder: folderName) }
+                // Copied, not moved, when the folder isn't this sheet's alone: another sheet links to it,
+                // it holds files Markwright didn't name, or the destination already has one.
+                let holdsOthers = linked != own && !((try? fm.contentsOfDirectory(atPath: linkedURL.path)) ?? [])
+                    .allSatisfy { $0.hasPrefix(".") || ImageFolderLinks.isSavedPictureName($0) }
+                pictures.append((linkedURL, taken || holdsOthers || Self.otherSheet(in: base, besides: source, linksTo: linked)))
             }
         }
 
@@ -474,7 +480,7 @@ final class LibraryModel {
         moveExpansion(from: source, to: target)
         onMoved(source, target)
 
-        if let pictures {
+        for pictures in pictures {
             let destination = folder.appending(path: pictures.folder.lastPathComponent, directoryHint: .isDirectory)
             if pictures.shared {
                 // Another sheet beside it uses this folder too: copy just this sheet's pictures.

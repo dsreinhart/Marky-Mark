@@ -36,6 +36,13 @@
 			);
 			target = 7B2E00000000000000000001 /* MarkwrightTests */;
 		};
+		7B2E00000000000000000010 /* Exceptions for "Markwright iPad" folder in "MarkwrightTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				PadImageStore.swift,
+			);
+			target = 7B2E00000000000000000001 /* MarkwrightTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -57,6 +64,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				7A1D000000000000000A000C /* Exceptions for "Markwright iPad" folder in "Markwright iPad" target */,
+				7B2E00000000000000000010 /* Exceptions for "Markwright iPad" folder in "MarkwrightTests" target */,
 			);
 			path = "Markwright iPad";
 			sourceTree = "<group>";
