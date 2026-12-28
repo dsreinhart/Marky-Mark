@@ -43,6 +43,14 @@ final class Document: Identifiable {
 
     @ObservationIgnored private var autosaveTask: Task<Void, Never>? = nil
     @ObservationIgnored var onFileChange: (() -> Void)? = nil
+    /// The file got a new name or place without the owner asking (its first line changed, or another
+    /// device or app moved it). The owner updates everything that refers to it, this document included.
+    @ObservationIgnored var onMoved: ((_ old: URL, _ new: URL) -> Void)? = nil
+    /// The file was named after its first line on this device, and its pictures haven't followed yet
+    /// (iPhone and iPad: they do once the person leaves the sheet, since that changes its links).
+    @ObservationIgnored var hasNewNameForPictures = false
+    /// The first line the file was last named for.
+    @ObservationIgnored private var namedFor: String?
     /// Both this copy and the file on disk changed. Called with the other text, already kept in history.
     @ObservationIgnored var onExternalConflict: ((Document, String) -> Void)? = nil
     /// The other text waiting for the person's choice. It stays until they choose, so a sheet that
@@ -66,11 +74,16 @@ final class Document: Identifiable {
         self.lastSavedText = fileURL == nil ? "" : text
         self.openedText = text
         self.hasUnsavedChanges = text != lastSavedText
-        if fileURL != nil { reloadVersions() }
+        if fileURL != nil {
+            namedFor = AutomaticName.title(of: text)
+            reloadVersions()
+        }
     }
 
     var isUntitled: Bool { fileURL == nil }
-    var title: String { fileURL?.lastPathComponent ?? "Untitled" }
+    /// The file's name without its extension; before there is a file, what its first line suggests.
+    var name: String { fileURL?.deletingPathExtension().lastPathComponent ?? AutomaticName.name(for: text) }
+    var title: String { fileURL?.lastPathComponent ?? name }
 
     /// Key for per-document settings such as writing goals.
     var goalKey: String { fileURL.map(Self.stablePath) ?? "untitled:\(id.uuidString)" }
@@ -157,8 +170,56 @@ final class Document: Identifiable {
         autosaveTask = Task { [weak self] in
             try? await Task.sleep(for: Document.autosaveDelay)
             guard !Task.isCancelled else { return }
-            self?.autosaveNow()
+            self?.settle()
         }
+    }
+
+    /// Saves, and gives an automatically named sheet the name its first line now asks for. For the
+    /// quiet moments: a pause in typing, leaving the sheet or the app. Its file can move, so code
+    /// about to use the file's URL calls `autosaveNow()` instead.
+    @discardableResult
+    func settle() -> Bool {
+        guard autosaveNow() else { return false }
+        followFirstLine()
+        return true
+    }
+
+    private func followFirstLine() {
+        guard let old = fileURL else { return }
+        let title = AutomaticName.title(of: text)
+        guard title != namedFor else { return }
+        // With a newer or a second text around, this first line may not be the one that stays.
+        if conflictText != nil { return }
+        if let state = cloud.state(old), !state.isCurrent || state.hasConflicts { return }
+        namedFor = title
+        // Links to a sheet are by name, so one that is linked to keeps its name.
+        guard AutomaticName.isAutomatic(old), LibraryModel.shared.backlinks(to: old).isEmpty else { return }
+        let new = AutomaticName.freeURL(named: AutomaticName.name(for: text), in: old.deletingLastPathComponent(),
+                                        extension: old.pathExtension, current: old)
+        guard new.lastPathComponent != old.lastPathComponent else { return }
+        do {
+            try TextFileIO.move(old, to: new, presenter: presenter)
+        } catch {
+            Diagnostics.log("naming: \(old.lastPathComponent) not renamed: \(error.localizedDescription)")
+            return
+        }
+        AutomaticName.mark(new)
+        Diagnostics.log("naming: \(old.lastPathComponent) is now \(new.lastPathComponent)")
+        moved(from: old, to: new)
+        hasNewNameForPictures = true
+        if LibraryModel.shared.contains(new) { LibraryModel.shared.scheduleRefresh() }
+    }
+
+    private func moved(from old: URL, to new: URL) {
+        if let onMoved { onMoved(old, new) } else { fileMoved(to: new) }
+    }
+
+    /// Another device or app renamed or moved the file: this stays the same document.
+    private func followMove(to url: URL) {
+        guard let old = fileURL, old.resolvingSymlinksInPath().path != url.resolvingSymlinksInPath().path,
+              !url.path.contains("/.Trash/"), FileManager.default.fileExists(atPath: url.path) else { return }
+        Diagnostics.log("sync: \(old.lastPathComponent) was moved to \(url.lastPathComponent)")
+        moved(from: old, to: url)
     }
 
     /// Persists pending changes without UI: to the file, or to a recovery draft when untitled.
@@ -190,13 +251,7 @@ final class Document: Identifiable {
                 self.bookmarkData = fresh
             }
             // The bookmark follows a file renamed behind our back; its history and goal go with it.
-            if let old = fileURL, old.resolvingSymlinksInPath().path != url.resolvingSymlinksInPath().path {
-                let oldKey = goalKey
-                Self.moveVersions(from: old, to: url)
-                fileURL = url
-                GoalStore.shared.rename(from: oldKey, to: goalKey)
-                reloadVersions()
-            }
+            followMove(to: url)
             snapshotBeforeOverwrite()
             // Never overwrite what another device or app wrote without keeping it first.
             var overwritten: String? = nil
@@ -205,6 +260,8 @@ final class Document: Identifiable {
                 if onDisk != reportedOtherText { overwritten = onDisk }
             }
             try TextFileIO.write(fileFormat.encode(text), to: url, presenter: presenter)
+            // Saving replaced the file, and a bookmark of the old one can't find it under another name.
+            if let fresh = FileBookmark.make(url) { self.bookmarkData = fresh }
             lastSavedText = text
             fileURL = url
             hasUnsavedChanges = false
@@ -290,9 +347,11 @@ final class Document: Identifiable {
         var url = fileURL
         var stale = false
         if let bookmarkData, let resolved = try? FileBookmark.resolve(bookmarkData, isStale: &stale) { url = resolved }
-        presenter = CloudPresenter(url: url) { [weak self] in
+        presenter = CloudPresenter(url: url, onMove: { [weak self] moved in
+            Task { @MainActor [weak self] in self?.followMove(to: moved) }
+        }, onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.checkForExternalChange() }
-        }
+        })
     }
 
     /// When this device last asked iCloud for a newer version, so a slow download isn't asked for
@@ -381,6 +440,7 @@ final class Document: Identifiable {
         }
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        followMove(to: url)
 
         let state = cloud.state(url)
         if let state {
@@ -416,6 +476,7 @@ final class Document: Identifiable {
         snapshot(lastSavedText)
         text = onDisk
         lastSavedText = onDisk
+        namedFor = AutomaticName.title(of: onDisk)
         fileFormat = format
         Diagnostics.log("sync: reloaded \(url.lastPathComponent), file modified \(modified)")
         return .reloaded

@@ -65,28 +65,34 @@ nonisolated enum TextFileIO {
         #endif
     }
 
+    /// Saving replaces the file, which would drop the mark of an automatically named sheet.
     static func write(_ data: Data, to url: URL, presenter: NSFilePresenter? = nil) throws {
+        let mark = AutomaticName.markedName(of: url)
         #if os(iOS)
         var result: Result<Void, Error> = .failure(CocoaError(.fileWriteUnknown))
         var coordinationError: NSError?
         NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { writeURL in
-            result = Result { try data.write(to: writeURL, options: .atomic) }
+            result = Result {
+                try data.write(to: writeURL, options: .atomic)
+                if let mark { AutomaticName.setMark(mark, on: writeURL) }
+            }
         }
         if let coordinationError { throw coordinationError }
         try result.get()
         #else
         try data.write(to: url, options: .atomic)
+        if let mark { AutomaticName.setMark(mark, on: url) }
         #endif
     }
 
     /// Renames or moves a file or folder.
-    static func move(_ source: URL, to target: URL) throws {
+    static func move(_ source: URL, to target: URL, presenter: NSFilePresenter? = nil) throws {
         #if os(iOS)
         var result: Result<Void, Error> = .failure(CocoaError(.fileWriteUnknown))
         var coordinationError: NSError?
-        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: source, options: .forMoving,
-                                                         writingItemAt: target, options: .forReplacing,
-                                                         error: &coordinationError) { from, to in
+        NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: source, options: .forMoving,
+                                                               writingItemAt: target, options: .forReplacing,
+                                                               error: &coordinationError) { from, to in
             result = Result {
                 try FileManager.default.moveItem(at: from, to: to)
             }

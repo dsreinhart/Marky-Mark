@@ -15,7 +15,7 @@ struct ExportPreviewView: View {
 
     private var html: String {
         HTMLExporter.document(markdown: document.text,
-                              title: document.fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled",
+                              title: document.name,
                               style: style,
                               documentURL: document.fileURL)
     }

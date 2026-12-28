@@ -355,22 +355,12 @@ final class LibraryModel {
 
     // MARK: - File operations
 
-    /// Creates an empty sheet named "Untitled", "Untitled 2", … in the folder.
+    /// Creates an empty sheet in the folder: "Untitled" until its first line gives it a name.
     func newSheet(in folder: URL? = nil) -> URL? {
         guard let base = folder ?? folderURL else { return nil }
-        var candidate = base.appending(path: "Untitled.md")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = base.appending(path: "Untitled \(counter).md")
-            counter += 1
-        }
-        do {
-            try TextFileIO.write(Data(), to: candidate)
-            scheduleRefresh()
-            return candidate
-        } catch {
-            return nil
-        }
+        guard let url = try? AutomaticName.newSheet(in: base) else { return nil }
+        scheduleRefresh()
+        return url
     }
 
     func newGroup(in folder: URL? = nil, named name: String) -> Bool {
@@ -395,6 +385,7 @@ final class LibraryModel {
         }
         do {
             try TextFileIO.move(node.url, to: target)
+            AutomaticName.removeMark(target)
             carryOver(from: node, to: target)
             moveExpansion(from: node.url, to: target)
             scheduleRefresh()

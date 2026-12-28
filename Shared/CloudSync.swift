@@ -80,10 +80,12 @@ nonisolated final class CloudPresenter: NSObject, NSFilePresenter, @unchecked Se
     private var url: URL
     private let accessed: URL?
     private let onChange: @Sendable () -> Void
+    private let onMove: (@Sendable (URL) -> Void)?
 
-    /// `onChange` is called on a background queue.
-    init(url: URL, onChange: @escaping @Sendable () -> Void) {
+    /// `onChange`, and `onMove` with the item's new place, are called on a background queue.
+    init(url: URL, onMove: (@Sendable (URL) -> Void)? = nil, onChange: @escaping @Sendable () -> Void) {
         self.url = url
+        self.onMove = onMove
         self.onChange = onChange
         // The access lasts as long as the registration.
         accessed = url.startAccessingSecurityScopedResource() ? url : nil
@@ -108,7 +110,11 @@ nonisolated final class CloudPresenter: NSObject, NSFilePresenter, @unchecked Se
     func presentedItemDidChange() { onChange() }
     func presentedItemDidChangeUbiquityAttributes(_ attributes: Set<URLResourceKey>) { onChange() }
     func presentedItemDidGain(_ version: NSFileVersion) { onChange() }
-    func presentedItemDidMove(to newURL: URL) { lock.withLock { url = newURL } }
+    func presentedItemDidMove(to newURL: URL) {
+        lock.withLock { url = newURL }
+        onMove?(newURL)
+    }
     func presentedSubitemDidChange(at url: URL) { onChange() }
     func presentedSubitemDidAppear(at url: URL) { onChange() }
+    func presentedSubitem(at oldURL: URL, didMoveTo newURL: URL) { onChange() }
 }

@@ -222,8 +222,8 @@ Anything Markwright does not render, such as raw HTML other than comments, is pr
 
 | Command | Shortcut | What it does |
 |---|---|---|
-| File > New | ⌘N | A new untitled document in a new tab. It lives in memory until you save it. |
-| File > New Sheet in Library | ⌥⌘N | Creates `Untitled.md` in your library folder and opens it. It is a real file from the start. |
+| File > New | ⌘N | A new document in a new tab. It lives in memory until you save it; its first line is its title and the name suggested when you save. |
+| File > New Sheet in Library | ⌥⌘N | Creates a sheet in your library folder and opens it. It is a real file from the start, named after its first line. |
 | File > Open… | ⌘O | Opens Markdown or plain-text files, each in its own tab. |
 | File > Open Recent | | The last fifteen files, with Clear Menu at the bottom. |
 | File > Quick Open… | ⌘⇧O | Type part of a name to jump to any library sheet or open tab (section 5). |
@@ -276,6 +276,12 @@ Markwright watches the folder, so files added, renamed or deleted in Finder or b
 - Each row shows the sheet's word count. Groups show how many sheets they contain.
 - **Right-click** a sheet or group for **New Sheet in Group**, **Open in New Tab**, **Rename…**, **Reveal in Finder** and **Move to Trash**. Renaming a sheet renames the file; moving one to the Trash uses the Finder Trash so it can be recovered.
 - The ••• menu also offers **New Sheet**, **New Group…**, **Choose Library Folder…** and **Reveal in Finder**.
+
+### Names from the first line
+
+A new sheet is called "Untitled" until you type something. Then its file takes the name of the first line that has text, a moment after you pause, and the name keeps following that line as you change it. Markdown symbols are left out, a picture on its own doesn't count, "/" and ":" become "-", and a long line is cut to 100 characters. If the name is taken, the sheet gets a number, as in "Groceries 2".
+
+The name stops following once you choose one yourself, by renaming the sheet in Markwright, Finder or Files, or by saving a new document under a name. It also stays put while another sheet links to it with `[[its name]]`, so the link keeps working. Files Markwright didn't create as new sheets are never renamed.
 
 ### Searching
 
@@ -430,7 +436,7 @@ Each window shows the **library** in a sidebar beside the sheet you are editing.
 
 - Tap a sheet to show it. Hide or show the sidebar with the sidebar button at the top left, or **⌥⌘L**.
 - The search field matches sheet names, tags and the text inside every sheet; tapping a result opens the sheet at the match. The **Tags** section lists every tag; tap one to show only its sheets.
-- **New Sheet** (the pencil button, or **⌘N**) creates `Untitled.md` in the library. Touch and hold a sheet or group to rename it, delete it, make a sheet inside a group, or open it in a new window.
+- **New Sheet** (the pencil button, or **⌘N**) creates a sheet in the library, named after its first line as on the Mac (section 5). Touch and hold a sheet or group to rename it, delete it, make a sheet inside a group, or open it in a new window.
 - **Quick Open** (**⌘⇧O**, or the **•••** menu at the top of the sidebar) finds a sheet by typing part of its name.
 - **Open a Document…** in that menu opens a file from anywhere in Files; it is listed under **Opened from Files** so you can come back to it. Choosing **Open in Markwright** in the Files app works too.
 - Tap the document's name at the top to **rename** it. Edits are saved automatically as you type, and changes made on another device appear within a few seconds. If both changed, Markwright asks which version to keep, as on the Mac.
@@ -455,7 +461,7 @@ In the formatted view, put the cursor on a heading and tap the fold button at th
 
 ### The toolbar
 
-The strip above the editors works on whichever pane has the cursor. In the formatted view it formats the text and lights up what's on at the cursor; a link asks for its address, a wiki link for the sheet's name. In Raw it inserts Markdown around the selection, or removes it when it's already there: the paragraph style menu, bold, italic, strikethrough, inline code, highlight, link, wiki link and footnote; bulleted, numbered and task lists; blockquote, code block and comment; horizontal rule, table and image. In the formatted view it also has outdent, indent and fold. The image button picks from your photo library or from Files. A picked image is saved beside the document, in a folder named after it. The system requires you to allow that folder once: tap **Allow Access…**, check that the window shows the document's folder, and tap Open. Allowing a folder also covers every folder inside it, so the library folder you chose already covers the documents in it. When you rename a document here, its pictures move to a folder with the new name and its links are updated; pictures that another document in the same folder also uses, or that haven't downloaded from iCloud yet, stay where they are. After a rename in Files or on another device, the pictures stay in their folder and still show. If you'd rather not, the image is embedded in the text instead.
+The strip above the editors works on whichever pane has the cursor. In the formatted view it formats the text and lights up what's on at the cursor; a link asks for its address, a wiki link for the sheet's name. In Raw it inserts Markdown around the selection, or removes it when it's already there: the paragraph style menu, bold, italic, strikethrough, inline code, highlight, link, wiki link and footnote; bulleted, numbered and task lists; blockquote, code block and comment; horizontal rule, table and image. In the formatted view it also has outdent, indent and fold. The image button picks from your photo library or from Files. A picked image is saved beside the document, in a folder named after it. The system requires you to allow that folder once: tap **Allow Access…**, check that the window shows the document's folder, and tap Open. Allowing a folder also covers every folder inside it, so the library folder you chose already covers the documents in it. When you rename a document here, its pictures move to a folder with the new name and its links are updated (for a sheet named after its first line, once you leave the sheet); pictures that another document in the same folder also uses, or that haven't downloaded from iCloud yet, stay where they are. After a rename in Files or on another device, the pictures stay in their folder and still show. If you'd rather not, the image is embedded in the text instead.
 
 ### The More menu
 

@@ -20,14 +20,14 @@ enum Exporter {
     }
 
     private static func html(for document: Document, style: ExportStyle) -> String {
-        let title = document.fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
+        let title = document.name
         return HTMLExporter.document(markdown: document.text, title: title, style: style, documentURL: document.fileURL)
     }
 
     private static func savePanel(for document: Document, type: UTType, extension ext: String) -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [type]
-        let base = document.fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
+        let base = document.name
         panel.nameFieldStringValue = base + "." + ext
         panel.directoryURL = document.fileURL?.deletingLastPathComponent()
         return panel.runModal() == .OK ? panel.url : nil
@@ -77,7 +77,7 @@ enum Exporter {
         let type = UTType("org.openxmlformats.wordprocessingml.document") ?? .data
         guard let url = savePanel(for: document, type: type, extension: "docx") else { return }
         let markdown = document.text
-        let title = document.fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
+        let title = document.name
         let folder = document.fileURL?.deletingLastPathComponent()
         Task {
             let data = await DocxWriter.document(markdown: markdown, title: title, documentFolder: folder)

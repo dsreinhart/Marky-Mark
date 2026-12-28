@@ -380,6 +380,8 @@ struct PadLibraryView: View {
     }
 
     private func startRename(_ node: LibraryNode) {
+        // Saved now, so the sheet isn't named after its first line while the alert is up.
+        node.allFiles.forEach { documents.document(at: $0.url)?.autosaveNow() }
         renameTarget = node
         renameText = node.name
     }

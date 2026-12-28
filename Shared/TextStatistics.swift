@@ -53,11 +53,11 @@ struct TextStatistics {
                 parts.append(plain(text))
             case .blockquote(let text):
                 stats.paragraphs += 1
-                parts.append(text.components(separatedBy: "\n").map(plain).joined(separator: " "))
+                parts.append(text.components(separatedBy: "\n").map { plain($0) }.joined(separator: " "))
             case .codeBlock(_, let code):
                 parts.append(code)
             case .table(let headers, let rows):
-                parts.append((headers + rows.flatMap { $0 }).map(plain).joined(separator: " "))
+                parts.append((headers + rows.flatMap { $0 }).map { plain($0) }.joined(separator: " "))
             case .footnoteDefinition(_, let text):
                 stats.paragraphs += 1
                 parts.append(plain(text))
@@ -78,8 +78,8 @@ struct TextStatistics {
         return stats
     }
 
-    /// The visible text of one inline markdown string.
-    static func plain(_ inline: String) -> String {
+    /// The visible text of one inline markdown string, with or without its pictures' descriptions.
+    static func plain(_ inline: String, includingPictures: Bool = true) -> String {
         var out = ""
         func walk(_ nodes: [InlineNode]) {
             for node in nodes {
@@ -87,7 +87,7 @@ struct TextStatistics {
                 case .text(let s), .code(let s): out += s
                 case .emphasis(let kids), .strong(let kids), .strike(let kids), .highlight(let kids): walk(kids)
                 case .link(let label, _): walk(label)
-                case .image(let alt, _, _): out += alt
+                case .image(let alt, _, _): if includingPictures { out += alt }
                 case .tag(let name): out += "#" + name
                 case .wikiLink(let target, let label): out += label ?? target
                 case .footnoteRef: break

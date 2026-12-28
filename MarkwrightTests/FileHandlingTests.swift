@@ -197,7 +197,7 @@ extension FileHandling {
             TestEnvironment.prepare()
             let document = Document(text: "words")
             #expect(document.isUntitled)
-            #expect(document.title == "Untitled")
+            #expect(document.title == AutomaticName.name(for: document.text), "named by its first line")
             #expect(!document.save())
         }
 

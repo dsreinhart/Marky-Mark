@@ -298,7 +298,12 @@ struct LibraryView: View {
             } else {
                 Button("Open in New Tab") { open(node.url) }
             }
-            Button("Rename…") { renameTarget = node; renameText = node.isFolder ? node.name : node.url.lastPathComponent }
+            Button("Rename…") {
+                // Saved now, so the sheet isn't named after its first line while the alert is up.
+                node.allFiles.forEach { DocumentStore.shared.document(for: $0.url)?.autosaveNow() }
+                renameTarget = node
+                renameText = node.isFolder ? node.name : node.url.lastPathComponent
+            }
             let destinations = library.moveDestinations(for: node.url)
             if !destinations.isEmpty {
                 Menu("Move To") {

@@ -12,12 +12,18 @@ import SwiftUI
 struct PadRootView: View {
     @Binding var fileURL: URL?
     @State private var document: Document? = nil
+    /// Finds the window's sheet after a relaunch when another device renamed it meanwhile.
+    @SceneStorage("pad.sheetBookmark") private var sheetBookmark: Data?
+    /// Another sheet was asked for and is still being read. The one still shown takes no more input.
     @State private var isLoading = false
     @State private var errorMessage: String? = nil
     @State private var columns: NavigationSplitViewVisibility = .automatic
     @State private var columnsBeforeComposition: NavigationSplitViewVisibility = .automatic
     /// What a compact width shows: the library, or the sheet (with a back button to the library).
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
+    /// At a compact width, show the sheet once it's ready: sooner would bring in the previous one,
+    /// and a quick tap would type into it.
+    @State private var showsSheetWhenReady = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showQuickOpen = false
     @State private var isComposing = false
@@ -44,6 +50,7 @@ struct PadRootView: View {
                                 showsLibraryButton: sizeClass != .compact && (columns == .detailOnly || !PadPlatform.isPad),
                                 onToggleLibrary: { toggleLibrary() })
                     .id(document.id)
+                    .allowsHitTesting(!isLoading)
             } else {
                 NavigationStack { welcome }
             }
@@ -54,6 +61,9 @@ struct PadRootView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .task(id: fileURL) { await load() }
+        .onChange(of: document?.bookmarkData) { _, data in
+            if let data { sheetBookmark = data }
+        }
         .onOpenURL { url in
             PadDocuments.shared.noteOpenedFromOutside(url)
             open(url, jumpingTo: nil)
@@ -124,16 +134,24 @@ struct PadRootView: View {
     // MARK: - Actions
 
     private func open(_ url: URL, jumpingTo search: String?) {
-        compactColumn = .detail
+        showsSheetWhenReady = true
         if let document, let current = document.fileURL, Document.stablePath(current) == Document.stablePath(url) {
             if let search { document.pendingJump = .init(text: search) }
+            show(document)
+            fileURL = current
             return
         }
-        document?.autosaveNow()
-        if let search, let existing = PadDocuments.shared.document(at: url) {
-            existing.pendingJump = .init(text: search)
-        } else if let search {
+        // A hardware keyboard would go on typing into the sheet being left.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        document?.settle()
+        if let ready = PadDocuments.shared.document(at: url) {
+            if let search { ready.pendingJump = .init(text: search) }
+            show(ready)
+        } else {
             pendingSearch = search
+            isLoading = true
+            // Asked for again while it's still on its way: there is no other sheet to hold back.
+            if document == nil, fileURL == url { bringInSheet() }
         }
         fileURL = url
         // In a narrow window the sidebar covers the sheet; get it out of the way.
@@ -145,27 +163,75 @@ struct PadRootView: View {
     /// A search jump asked for before the sheet was read.
     @State private var pendingSearch: String? = nil
 
+    /// How long to wait for a sheet before saying "Opening…": most are there well before.
+    private static let openingDelay: Duration = .milliseconds(250)
+
     private func load() async {
         guard let url = fileURL else {
             document = nil
+            sheetBookmark = nil
+            isLoading = false
+            showsSheetWhenReady = false
             return
         }
-        if let document, let current = document.fileURL, Document.stablePath(current) == Document.stablePath(url) { return }
+        if document == nil, let sheetBookmark, !FileManager.default.fileExists(atPath: url.path) {
+            var stale = false
+            if let moved = try? FileBookmark.resolve(sheetBookmark, isStale: &stale),
+               Document.stablePath(moved) != Document.stablePath(url), !moved.path.contains("/.Trash/") {
+                fileURL = moved
+                return
+            }
+        }
+        if let document, let current = document.fileURL, Document.stablePath(current) == Document.stablePath(url) {
+            show(document)
+            return
+        }
         isLoading = true
-        defer { isLoading = false }
+        let notice = Task {
+            try? await Task.sleep(for: Self.openingDelay)
+            if !Task.isCancelled { showOpening() }
+        }
+        defer { notice.cancel() }
         do {
             let opened = try await PadDocuments.shared.document(for: url)
+            // Yet another sheet was asked for meanwhile.
+            guard !Task.isCancelled else { return }
             if let search = pendingSearch {
                 opened.pendingJump = .init(text: search)
                 pendingSearch = nil
             }
-            document = opened
+            show(opened)
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
             document = nil
             fileURL = nil
+            isLoading = false
+            showsSheetWhenReady = false
             compactColumn = .sidebar
         }
+    }
+
+    private func show(_ opened: Document) {
+        document = opened
+        isLoading = false
+        bringInSheet()
+    }
+
+    /// The sheet takes a while (it's coming from iCloud): "Opening…" instead of the previous one.
+    private func showOpening() {
+        if document != nil {
+            document = nil
+            // It belongs to the sheet that was shown.
+            sheetBookmark = nil
+        }
+        bringInSheet()
+    }
+
+    private func bringInSheet() {
+        guard showsSheetWhenReady else { return }
+        showsSheetWhenReady = false
+        compactColumn = .detail
     }
 
     private func newSheet() {

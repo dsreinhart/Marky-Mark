@@ -91,6 +91,7 @@ final class DocumentStore {
             self?.saveSession()
             if let url = document.fileURL { self?.noteRecent(url) }
         }
+        document.onMoved = { [weak self] old, new in self?.filesMoved(from: old, to: new) }
         document.onExternalConflict = { [weak self] document, other in
             // Reported from inside a save, so it waits for that to finish.
             DispatchQueue.main.async { self?.askAboutConflict(document, other: other) }
@@ -121,6 +122,7 @@ final class DocumentStore {
         for document in documents {
             guard let path = document.fileURL.map(Document.stablePath) else { continue }
             if path == oldPath {
+                forgetRecent(old)   // it comes back under its new name
                 document.fileMoved(to: new)
             } else if path.hasPrefix(oldPath + "/") {
                 document.fileMoved(to: new.appending(path: String(path.dropFirst(oldPath.count + 1))))
@@ -141,11 +143,20 @@ final class DocumentStore {
     private static let maxRecents = 15
 
     private func loadRecents() {
-        recentBookmarks = (UserDefaults.standard.array(forKey: Keys.recents) as? [Data]) ?? []
-        recents = recentBookmarks.compactMap { data in
+        // Entry and bookmark share an index, so one that can't be resolved is left out of both.
+        for data in (UserDefaults.standard.array(forKey: Keys.recents) as? [Data]) ?? [] {
             var stale = false
-            guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
-            return RecentEntry(url: url)
+            guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) else { continue }
+            recents.append(RecentEntry(url: url))
+            recentBookmarks.append(data)
+        }
+    }
+
+    private func forgetRecent(_ url: URL) {
+        let path = Document.stablePath(url)
+        for index in recents.indices.reversed() where Document.stablePath(recents[index].url) == path {
+            recents.remove(at: index)
+            recentBookmarks.remove(at: index)
         }
     }
 
@@ -318,7 +329,7 @@ final class DocumentStore {
     func windowShouldClose(documentID: UUID) -> Bool {
         guard let document = document(id: documentID) else { return true }
         if !document.isUntitled {
-            if !document.autosaveNow() {
+            if !document.settle() {
                 return confirmDiscardUnsavable(document)
             }
             return true
@@ -330,7 +341,7 @@ final class DocumentStore {
 
         let alert = NSAlert()
         alert.messageText = "Do you want to save this document?"
-        alert.informativeText = "Your changes to \"Untitled\" will be lost if you don't save them."
+        alert.informativeText = "Your changes to \"\(document.name)\" will be lost if you don't save them."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Save…")
         alert.addButton(withTitle: "Don't Save")
@@ -366,7 +377,7 @@ final class DocumentStore {
         interceptors[documentID] = nil
         guard !isTerminating else { return }
         if let document = document(id: documentID), !document.isUntitled {
-            document.autosaveNow()
+            document.settle()
         }
         document(id: documentID)?.stopWatching()
         documents.removeAll { $0.id == documentID }
@@ -375,9 +386,10 @@ final class DocumentStore {
 
     /// Saves everything before quitting. Returns the titled documents that could not be written.
     func flushForTermination() -> [Document] {
-        saveSession()
+        let failed = documents.filter { !$0.settle() }
+        saveSession()   // after saving, which can rename a sheet and replaces its bookmark
         isTerminating = true
-        return documents.filter { !$0.autosaveNow() }
+        return failed
     }
 
     // MARK: - Save & open panels
@@ -392,7 +404,7 @@ final class DocumentStore {
     func saveAs(_ document: Document) -> Bool {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = document.isUntitled ? "Untitled.md" : document.title
+        panel.nameFieldStringValue = document.isUntitled ? document.name + ".md" : document.title
         panel.message = "Save your Markdown file"
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         do {

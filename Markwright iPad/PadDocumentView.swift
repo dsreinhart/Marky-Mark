@@ -209,8 +209,9 @@ struct PadDocumentView: View {
         .persistentSystemOverlays(isComposing ? .hidden : .automatic)
         .onChange(of: document.text) { _, _ in document.textDidChange() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { document.checkForExternalChange() } else { document.autosaveNow() }
+            if phase == .active { document.checkForExternalChange() } else { document.settle() }
         }
+        .onDisappear { PadDocuments.shared.sheetLeft(document) }
         .task(id: document.id) { await watchForExternalChanges() }
         .task(id: document.pendingJump?.id) { await performPendingJump() }
         .focusedSceneValue(\.padDocument, PadDocumentActions(
@@ -223,7 +224,7 @@ struct PadDocumentView: View {
             toggleTypewriter: { typewriter.toggle() },
             showHelp: { showHelp = true },
             showSettings: { showSettings = true },
-            save: { document.autosaveNow() }
+            save: { document.settle() }
         ))
         .onChange(of: effectiveLayout, initial: true) { _, layout in
             controller.setPanes(raw: layout != .preview, formatted: layout != .editor)

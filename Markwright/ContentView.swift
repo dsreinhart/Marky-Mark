@@ -272,7 +272,7 @@ struct ContentView: View {
             if let url { FolderAccess.begin(url.deletingLastPathComponent()) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-            document.autosaveNow()
+            document.settle()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             document.checkForExternalChange()

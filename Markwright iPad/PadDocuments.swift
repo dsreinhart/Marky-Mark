@@ -66,8 +66,16 @@ final class PadDocuments {
         guard startAccess(url) else { throw OpenError.noAccess(url.lastPathComponent) }
         let (content, format) = try await Task.detached(priority: .userInitiated) { try TextFileIO.read(url) }.value
         if let existing = document(at: url) { return existing }
+        return track(url, content: content, format: format)
+    }
+
+    @discardableResult
+    private func track(_ url: URL, content: String, format: TextFileFormat) -> Document {
         let document = Document.opened(url: url, content: content, format: format)
+        // A sheet deleted elsewhere can have had this name.
+        open[Document.stablePath(url)]?.stopWatching()
         open[Document.stablePath(url)] = document
+        document.onMoved = { [weak self] old, new in self?.filesMoved(from: old, to: new, bringingPictures: false) }
         document.startWatching()
         return document
     }
@@ -121,16 +129,16 @@ final class PadDocuments {
     // MARK: - New, rename, delete
 
     /// A new empty sheet: in the library when there is one, otherwise in Markwright's folder in Files.
+    /// It counts as open right away, so a window shows it without reading the file first.
     func newDocumentURL(in folder: URL? = nil) -> URL? {
-        if let url = LibraryModel.shared.newSheet(in: folder) { return url }
+        guard let url = LibraryModel.shared.newSheet(in: folder) ?? newSheetInOwnFolder() else { return nil }
+        track(url, content: "", format: TextFileFormat())
+        return url
+    }
+
+    private func newSheetInOwnFolder() -> URL? {
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
-        var candidate = documents.appending(path: "Untitled.md")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = documents.appending(path: "Untitled \(counter).md")
-            counter += 1
-        }
-        return (try? TextFileIO.write(Data(), to: candidate)) != nil ? candidate : nil
+        return try? AutomaticName.newSheet(in: documents)
     }
 
     /// Renames the document's file, keeping its extension. Returns the new location.
@@ -145,13 +153,15 @@ final class PadDocuments {
         }
         document.autosaveNow()
         try TextFileIO.move(old, to: target)
+        AutomaticName.removeMark(target)
         filesMoved(from: old, to: target)
         if LibraryModel.shared.contains(target) { LibraryModel.shared.scheduleRefresh() }
         return target
     }
 
     /// A file or folder was renamed or moved (here or from the library): open documents follow it.
-    func filesMoved(from old: URL, to new: URL) {
+    /// Without `bringingPictures` a renamed sheet's pictures stay where they are, and so does its text.
+    func filesMoved(from old: URL, to new: URL, bringingPictures: Bool = true) {
         let oldPath = Document.stablePath(old)
         for (path, document) in open {
             var moved: URL? = nil
@@ -173,7 +183,16 @@ final class PadDocuments {
         }
         NotificationCenter.default.post(name: .padFileMoved, object: nil, userInfo: ["old": old, "new": new])
         // Moving between groups keeps the name; only a rename gives the picture folder a new one.
-        if old.lastPathComponent != new.lastPathComponent { bringPictures(to: new) }
+        if bringingPictures, old.lastPathComponent != new.lastPathComponent { bringPictures(to: new) }
+    }
+
+    /// The person left a sheet. One named after its first line meanwhile gets its pictures now:
+    /// that rewrites its links, which would disturb the text while it's being typed.
+    func sheetLeft(_ document: Document) {
+        document.settle()
+        guard document.hasNewNameForPictures else { return }
+        document.hasNewNameForPictures = false
+        PadImageStore.bringPictures(along: document)
     }
 
     /// A sheet renamed here takes its pictures into "<New name>-images".
@@ -204,7 +223,7 @@ final class PadDocuments {
 
     /// Saves every open document (the app is going to the background).
     func saveAll() {
-        for document in open.values { document.autosaveNow() }
+        for document in open.values { document.settle() }
     }
 }
 
