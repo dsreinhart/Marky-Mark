@@ -19,8 +19,8 @@ struct PadDocumentView: View {
     /// Shows another file in this window (a wiki link).
     let onOpenFile: (URL) -> Void
     let onQuickOpen: () -> Void
-    /// Whether the sheet shows a Library button: on iPad while the library is hidden (to bring it
-    /// back), on a wide iPhone always (to show and hide it; the system's own button is removed there).
+    /// Whether the sheet shows a Library button, to show and hide the library: where the system
+    /// has none (a wide iPhone, and an iPad before iPadOS 27).
     var showsLibraryButton = false
     var onToggleLibrary: () -> Void = {}
     private var fileURL: URL? { document.fileURL }

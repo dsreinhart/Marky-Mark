@@ -21,6 +21,12 @@ enum PadPlatform {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    /// Whether the system puts its own sidebar button on the sheet while the library is hidden:
+    /// from iPadOS 27 (seen on 27.0 and 27.3; on 26.5 there is none).
+    static var showsSidebarButton: Bool {
+        if #available(iOS 27, *) { isPad } else { false }
+    }
+
     /// Whether "Open in New Window" can work: not on iPhone, which has one window.
     static var supportsWindows: Bool {
         UIApplication.shared.supportsMultipleScenes

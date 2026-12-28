@@ -47,7 +47,7 @@ struct PadRootView: View {
                 PadDocumentView(document: document, isComposing: $isComposing,
                                 onOpenFile: { open($0, jumpingTo: nil) },
                                 onQuickOpen: { showQuickOpen = true },
-                                showsLibraryButton: sizeClass != .compact && (columns == .detailOnly || !PadPlatform.isPad),
+                                showsLibraryButton: showsLibraryButton,
                                 onToggleLibrary: { toggleLibrary() })
                     .id(document.id)
                     .allowsHitTesting(!isLoading)
@@ -108,6 +108,13 @@ struct PadRootView: View {
             quickOpen: { showQuickOpen = true },
             toggleLibrary: { toggleLibrary() }
         ))
+    }
+
+    /// A wide iPhone always has it: the system's button is removed there (PhoneSidebarToggle). An iPad
+    /// needs it only to bring the library back, and only where the system has no button for that.
+    private var showsLibraryButton: Bool {
+        guard sizeClass != .compact else { return false }
+        return PadPlatform.isPad ? columns == .detailOnly && !PadPlatform.showsSidebarButton : true
     }
 
     private var welcome: some View {
